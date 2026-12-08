@@ -1,10 +1,13 @@
 import type { AIClient } from './ai';
 import { asStringArray, extractHtml, extractJson } from './parse';
-import { buildPrompt, deptPrompt, fixPrompt, pmPlanPrompt, qaPrompt } from './prompts';
-import type { Bug, CompanyEvent, DepartmentId, Order, ProjectResult, Spec, Task } from './types';
+import { buildPrompt, deptPrompt, fixPrompt, pmPlanPrompt, qaPrompt, type PromptContext } from './prompts';
+import { pickEmployee, staffContext, type CompanyBook } from './staff';
+import type { Bug, CompanyEvent, DepartmentId, Desk, Handoff, Order, ProjectResult, Spec, Task } from './types';
 
 export interface CompanyDeps {
   ai: AIClient;
+  /** 会社の設定（company/ のmd）。なければ社員の設定なしで動く。 */
+  book?: CompanyBook;
   /** 作ったHTMLを隔離した小窓で動かし、出たエラーの文章を返す。なければ実行チェックはしない。 */
   runHtml?: (html: string) => Promise<string[]>;
   onEvent?: (event: CompanyEvent) => void;
@@ -62,16 +65,31 @@ export interface ProjectPlan {
   tasks: Task[];
 }
 
+/** 担当の社員の設定から、依頼文に入れる内容を作る */
+function contextFor(book: CompanyBook | undefined, department: DepartmentId | 'pm', assignee?: string): PromptContext | undefined {
+  if (!book) return undefined;
+  const employee = book.employees.find(e => e.id === assignee)
+    ?? (department === 'pm' ? book.employees.find(e => e.department === 'pm') : undefined);
+  return staffContext(book, employee, department);
+}
+
 /** 1. PMが案件を読み、要件書と仕事を作る。社長はこの結果を確認してから発注する。 */
-export async function planProject(order: Order, deps: Pick<CompanyDeps, 'ai' | 'onEvent'>): Promise<ProjectPlan> {
+export async function planProject(order: Order, deps: Pick<CompanyDeps, 'ai' | 'onEvent' | 'book'>): Promise<ProjectPlan> {
   const emit = deps.onEvent ?? (() => {});
   emit({ type: 'planning-started' });
-  const plan = parsePlan(await deps.ai.ask(pmPlanPrompt(order), { tier: 'default' }));
+  const plan = parsePlan(await deps.ai.ask(pmPlanPrompt(order, contextFor(deps.book, 'pm')), { tier: 'default' }));
 
   let count = 0;
-  const makeTask = (department: DepartmentId, title: string, instructions: string): Task => ({
-    id: `t${++count}`, department, title, instructions, status: 'todo',
-  });
+  const makeTask = (department: DepartmentId, title: string, instructions: string): Task => {
+    const task: Task = { id: `t${++count}`, department, title, instructions, status: 'todo' };
+    // 得意分野を見て、担当の社員を決める
+    const pick = deps.book ? pickEmployee(deps.book, department, order) : null;
+    if (pick) {
+      task.assignee = pick.employee.id;
+      task.reason = pick.reason;
+    }
+    return task;
+  };
   const tasks: Task[] = plan.tasks.map(t => makeTask(t.department, t.title, t.instructions));
   // 開発部とQA部は、PMの判断に関係なく必ず入れる
   tasks.push(
@@ -89,7 +107,7 @@ export async function runProject(order: Order, deps: CompanyDeps): Promise<Proje
 
 /** 2〜4. 発注された計画を、各部署が作業してQAが確かめるところまで動かす。 */
 export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Promise<ProjectResult> {
-  const { ai, runHtml, maxFixRounds = 2 } = deps;
+  const { ai, book, runHtml, maxFixRounds = 2 } = deps;
   const emit = deps.onEvent ?? (() => {});
   const spec = plan.spec;
   const tasks = plan.tasks.map(copy);
@@ -97,24 +115,31 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
   const qaTask = tasks.find(t => t.department === 'qa');
   if (!devTask || !qaTask) throw new Error('計画に開発部とQA部の仕事がありません');
   const updated = (task: Task) => emit({ type: 'task-updated', task: copy(task) });
+  const hand = (from: Desk, to: Desk, item: string, kind: Handoff['kind'] = 'doc') =>
+    emit({ type: 'handoff', from, to, item, kind });
+  const ctx = (task: Task) => contextFor(book, task.department, task.assignee);
 
   // 2. 企画部とデザイン部は同時に作業する
   const prepTasks = tasks.filter(t => PREP_DEPARTMENTS.includes(t.department));
+  if (prepTasks.length === 0) hand('pm', 'dev', '要件書');
   await Promise.all(prepTasks.map(async task => {
+    hand('pm', task.department, '指示書');
     task.status = 'doing';
     emit({ type: 'task-started', task: copy(task) });
-    task.output = await ai.ask(deptPrompt(task, spec), { tier: 'quick' });
+    task.output = await ai.ask(deptPrompt(task, spec, ctx(task)), { tier: 'quick' });
     task.status = 'done';
     emit({ type: 'task-done', task: copy(task) });
+    hand(task.department, 'dev', task.department === 'design' ? 'デザインメモ' : '企画メモ');
   }));
 
   // 3. 開発部が作る
   devTask.status = 'doing';
   emit({ type: 'task-started', task: copy(devTask) });
-  let html = requireHtml(await ai.ask(buildPrompt(spec, prepTasks), { tier: 'complex' }));
+  let html = requireHtml(await ai.ask(buildPrompt(spec, prepTasks, ctx(devTask)), { tier: 'complex' }));
   devTask.output = html;
   devTask.status = 'review';
   updated(devTask);
+  hand('dev', 'qa', 'コード', 'code');
 
   // 4. QAが確かめ、バグがあれば差し戻す
   qaTask.status = 'doing';
@@ -128,7 +153,7 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
     const runtimeBugs: Bug[] = runHtml
       ? (await runHtml(html)).map(message => ({ source: 'runtime' as const, message }))
       : [];
-    const review = parseQa(await ai.ask(qaPrompt(spec, html, runtimeBugs), { tier: 'default' }));
+    const review = parseQa(await ai.ask(qaPrompt(spec, html, runtimeBugs, ctx(qaTask)), { tier: 'default' }));
     const bugs: Bug[] = [
       ...runtimeBugs,
       ...(review.pass ? [] : review.bugs.map(message => ({ source: 'review' as const, message }))),
@@ -144,13 +169,15 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
       emit({ type: 'gave-up', round, bugs });
       break;
     }
+    hand('qa', 'dev', `バグ${bugs.length}件`, 'bug');
     emit({ type: 'fix-started', round });
     devTask.status = 'doing';
     updated(devTask);
-    html = requireHtml(await ai.ask(fixPrompt(spec, html, bugs), { tier: 'complex' }));
+    html = requireHtml(await ai.ask(fixPrompt(spec, html, bugs, ctx(devTask)), { tier: 'complex' }));
     devTask.output = html;
     devTask.status = 'review';
     updated(devTask);
+    hand('dev', 'qa', '直したコード', 'code');
   }
 
   devTask.status = 'done';
@@ -158,6 +185,8 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
   qaTask.status = 'done';
   qaTask.output = passed ? '合格' : '不合格（修正の上限に達した）';
   emit({ type: 'task-done', task: copy(qaTask) });
+  hand('qa', 'pm', '検査結果');
+  hand('pm', 'boss', '納品物');
 
   const result: ProjectResult = { spec, tasks: tasks.map(copy), html, qaRounds: round, bugsFound, passed };
   emit({ type: 'project-done', result });

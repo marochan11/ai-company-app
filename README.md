@@ -14,7 +14,8 @@ AIは使う人それぞれのClaudeアカウントで動く（Claudeのアーテ
 | `core/test/` | 偽物のAIを使った `core` のテスト（Vitest） |
 | `prototype/claude-test/` | 段階1の接続テスト用ページ |
 | `docs/` | 設計メモ |
-| `web/` | 画面（段階3で作る） |
+| `company/` | 会社の設定をmdで書いたもの。会社のルール（rules.md）、部署の仕事のしかた（departments/）、社員10人（employees/）、研修で身につけるスキル（skills/） |
+| `web/` | 画面（React + Vite + Tailwind）。上から見たオフィス、社長の席、ホワイトボード、社内チャット、社員の研修 |
 
 ## 準備
 

@@ -28,6 +28,21 @@ export interface Task {
   instructions: string;
   status: TaskStatus;
   output?: string;
+  /** 担当する社員のid（company/employees のmd） */
+  assignee?: string;
+  /** PMがその社員を選んだ理由 */
+  reason?: string;
+}
+
+/** 書類やコードを渡す相手。社長（boss）とPM・人事も含む。 */
+export type Desk = DepartmentId | 'pm' | 'hr' | 'boss';
+
+export interface Handoff {
+  from: Desk;
+  to: Desk;
+  /** 画面に出す書類の名前 */
+  item: string;
+  kind: 'doc' | 'code' | 'bug';
 }
 
 export interface Bug {
@@ -54,6 +69,8 @@ export type CompanyEvent =
   | { type: 'task-done'; task: Task }
   /** 差し戻しなどで仕事の状態だけが変わった */
   | { type: 'task-updated'; task: Task }
+  /** 書類・コード・バグの報告が、席から席へ渡った */
+  | ({ type: 'handoff' } & Handoff)
   | { type: 'qa-started'; round: number }
   | { type: 'bugs-found'; round: number; bugs: Bug[] }
   | { type: 'fix-started'; round: number }

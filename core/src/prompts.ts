@@ -11,14 +11,46 @@ export const TAG = {
   qa: '【役割:QA部】',
 } as const;
 
+/**
+ * 依頼文に入れる、会社と社員の設定（company/ のmdから作る）。
+ * 性格やプロフィールは入れず、仕事の正確さに関わることだけを入れる。
+ */
+export interface PromptContext {
+  companyName?: string;
+  rules?: string;
+  /** 部署の仕事のしかた（読む物・書く物・大事なこと・やってはいけないこと） */
+  guide?: string;
+  name?: string;
+  /** 身につけたスキル（こだわり） */
+  skills?: string[];
+}
+
+function intro(role: string, ctx?: PromptContext): string {
+  const company = ctx?.companyName ? `「${ctx.companyName}」` : '';
+  const name = ctx?.name ? `、${ctx.name}` : '';
+  return `あなたはAI企業${company}の${role}${name}です。`;
+}
+
+function contextBlock(ctx?: PromptContext): string {
+  if (!ctx) return '';
+  const parts: string[] = [];
+  if (ctx.rules) parts.push(`# 会社のルール\n${ctx.rules}`);
+  if (ctx.guide) parts.push(`# 仕事のしかた\n${ctx.guide}`);
+  if (ctx.skills?.length) {
+    parts.push(`# こだわり（社長の指示で身につけたもの。会社のルールと仕事のしかたを守った上で取り入れる）\n${ctx.skills.map(s => `- ${s}`).join('\n')}`);
+  }
+  return parts.length ? `${parts.join('\n\n')}\n\n` : '';
+}
+
 function specText(spec: Spec): string {
   return [`概要：${spec.summary}`, '要件：', ...spec.requirements.map(r => `- ${r}`)].join('\n');
 }
 
-export function pmPlanPrompt(order: Order): string {
+export function pmPlanPrompt(order: Order, ctx?: PromptContext): string {
   return `${TAG.pm}
-あなたはAI企業のPMです。社長からの案件を読み、要件書と部署への仕事をまとめてください。
+${intro('PM', ctx)}社長からの案件を読み、要件書と部署への仕事をまとめてください。
 
+${contextBlock(ctx)}# 今回の案件
 ${orderToText(order)}
 
 作るものは、ブラウザで動く小さなアプリかゲームを1つのHTMLファイルにしたものです。
@@ -28,48 +60,53 @@ ${orderToText(order)}
 {"summary":"1文の概要","requirements":["満たすべき条件を3〜6個"],"tasks":[{"department":"planning または design","title":"仕事の名前","instructions":"具体的な指示"}]}`;
 }
 
-export function deptPrompt(task: Task, spec: Spec): string {
+export function deptPrompt(task: Task, spec: Spec, ctx?: PromptContext): string {
   const tag = task.department === 'design' ? TAG.design : TAG.planning;
   const role = task.department === 'design' ? 'デザイン部の社員' : '企画部の社員';
   return `${tag}
-あなたはAI企業の${role}です。次の仕事をしてください。
+${intro(role, ctx)}次の仕事をしてください。
 
+${contextBlock(ctx)}# 要件書
 ${specText(spec)}
 
+# 今回の仕事
 仕事：${task.title}
 指示：${task.instructions}
 
 開発部がそのまま使えるように、短い箇条書きで答えてください。`;
 }
 
-export function buildPrompt(spec: Spec, notes: Task[]): string {
+export function buildPrompt(spec: Spec, notes: Task[], ctx?: PromptContext): string {
   const memo = notes
     .filter(t => t.output)
     .map(t => `■ ${t.title}\n${t.output}`)
     .join('\n\n');
   return `${TAG.build}
-あなたはAI企業の開発部の社員です。要件書と各部署のメモをもとに、アプリを作ってください。
+${intro('開発部の社員', ctx)}要件書と各部署のメモをもとに、アプリを作ってください。
 
+${contextBlock(ctx)}# 要件書
 ${specText(spec)}
 
-${memo ? `各部署のメモ：\n${memo}\n\n` : ''}条件：
+${memo ? `# 各部署のメモ\n${memo}\n\n` : ''}# 条件
 - 1つのHTMLファイルにCSSとJavaScriptも入れる
 - 外部のファイルやライブラリは使わない
 - 返事はHTMLだけを \`\`\`html のコードブロックで返す`;
 }
 
-export function qaPrompt(spec: Spec, html: string, runtimeBugs: Bug[]): string {
+export function qaPrompt(spec: Spec, html: string, runtimeBugs: Bug[], ctx?: PromptContext): string {
   const runtime = runtimeBugs.length
     ? `実際に動かしたときに出たエラー：\n${runtimeBugs.map(b => `- ${b.message}`).join('\n')}`
     : '実際に動かしたときのエラーはありませんでした。';
   return `${TAG.qa}
-あなたはAI企業のQA部の社員です。開発部が作ったアプリが要件を満たしているか、バグがないかを確かめてください。
+${intro('QA部の社員', ctx)}開発部が作ったアプリが要件を満たしているか、バグがないかを確かめてください。
 
+${contextBlock(ctx)}# 要件書
 ${specText(spec)}
 
+# 実際に動かした結果
 ${runtime}
 
-コード：
+# コード
 \`\`\`html
 ${html}
 \`\`\`
@@ -78,16 +115,17 @@ ${html}
 {"pass":true,"bugs":["見つけたバグや足りない点を1つずつ"]}`;
 }
 
-export function fixPrompt(spec: Spec, html: string, bugs: Bug[]): string {
+export function fixPrompt(spec: Spec, html: string, bugs: Bug[], ctx?: PromptContext): string {
   return `${TAG.fix}
-あなたはAI企業の開発部の社員です。QA部から差し戻されたので、指摘をすべて直してください。
+${intro('開発部の社員', ctx)}QA部から差し戻されたので、指摘をすべて直してください。
 
+${contextBlock(ctx)}# 要件書
 ${specText(spec)}
 
-QA部の指摘：
+# QA部の指摘
 ${bugs.map(b => `- ${b.source === 'runtime' ? '［実際のエラー］' : ''}${b.message}`).join('\n')}
 
-今のコード：
+# 今のコード
 \`\`\`html
 ${html}
 \`\`\`

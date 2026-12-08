@@ -5,3 +5,4 @@ export * from './hearing';
 export * from './prompts';
 export * from './company';
 export * from './fake-ai';
+export * from './staff';

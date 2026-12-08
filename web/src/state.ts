@@ -1,13 +1,17 @@
-import { DEPARTMENT_NAMES } from '../../core/src/types';
-import type { Bug, CompanyEvent, DepartmentId, ProjectPlan, ProjectResult, Task } from '../../core/src';
+import type { Bug, CompanyEvent, DepartmentId, Desk, ProjectResult, Task } from '../../core/src/types';
+import type { ProjectPlan } from '../../core/src/company';
 
 export type Phase = 'order' | 'planning' | 'review' | 'working' | 'done' | 'error';
 
 export interface LogEntry {
   id: number;
-  who: DepartmentId | 'pm' | 'boss';
+  desk: Desk;
+  /** 話している社員のid。なければその部署の代表（PMなど） */
+  employeeId?: string;
   text: string;
   tone?: 'bug' | 'good';
+  /** 要件書のカード（発注ボタン付き）として出す */
+  kind?: 'spec';
 }
 
 export interface OfficeState {
@@ -33,23 +37,26 @@ export type Action =
   | { type: 'reset' };
 
 let nextLogId = 1;
-function say(state: OfficeState, who: LogEntry['who'], text: string, tone?: LogEntry['tone']): LogEntry[] {
-  return [...state.log, { id: nextLogId++, who, text, tone }];
+function say(state: OfficeState, entry: Omit<LogEntry, 'id'>): LogEntry[] {
+  return [...state.log, { id: nextLogId++, ...entry }];
 }
 
 function replaceTask(tasks: Task[], task: Task): Task[] {
   return tasks.map(t => (t.id === task.id ? task : t));
 }
 
+const assigneeOf = (state: OfficeState, department: DepartmentId) =>
+  state.tasks.find(t => t.department === department)?.assignee;
+
 /** 会社の出来事（CompanyEvent）を受けて、画面の状態を進める */
 export function reducer(state: OfficeState, action: Action): OfficeState {
   switch (action.type) {
     case 'ordered':
-      return { ...initialState, phase: 'planning', log: say(initialState, 'boss', action.request) };
+      return { ...initialState, phase: 'planning', log: say(initialState, { desk: 'boss', text: action.request }) };
     case 'approved':
-      return { ...state, phase: 'working', log: say(state, 'boss', 'この内容で発注します！') };
+      return { ...state, phase: 'working', log: say(state, { desk: 'boss', text: 'この内容で発注します！' }) };
     case 'failed':
-      return { ...state, phase: 'error', error: action.message, log: say(state, 'pm', `トラブルが起きました：${action.message}`, 'bug') };
+      return { ...state, phase: 'error', error: action.message, log: say(state, { desk: 'pm', text: `トラブルが起きました：${action.message}`, tone: 'bug' }) };
     case 'reset':
       return initialState;
     case 'event':
@@ -60,20 +67,19 @@ export function reducer(state: OfficeState, action: Action): OfficeState {
 function onEvent(state: OfficeState, e: CompanyEvent): OfficeState {
   switch (e.type) {
     case 'planning-started':
-      return { ...state, log: say(state, 'pm', '案件を受け取りました。要件書をまとめます…') };
-    case 'spec-ready':
-      return {
-        ...state,
-        phase: 'review',
-        plan: { spec: e.spec, tasks: e.tasks },
-        tasks: e.tasks,
-        log: say(state, 'pm', `要件書ができました。仕事を${e.tasks.length}つに分けました。確認をお願いします。`),
-      };
+      return { ...state, log: say(state, { desk: 'pm', text: '案件を受け取りました。要件書をまとめます…' }) };
+    case 'spec-ready': {
+      const plan = { spec: e.spec, tasks: e.tasks };
+      const team = e.tasks.filter(t => t.reason).map(t => `「${t.title}」は${t.reason}`).join('、');
+      let log = say(state, { desk: 'pm', text: team ? `担当を決めました。${team}にお願いします。` : '担当を決めました。' });
+      log = [...log, { id: nextLogId++, desk: 'pm', text: '要件書です。確認をお願いします。', kind: 'spec' }];
+      return { ...state, phase: 'review', plan, tasks: e.tasks, log };
+    }
     case 'task-started':
       return {
         ...state,
         tasks: replaceTask(state.tasks, e.task),
-        log: say(state, e.task.department, startLine(e.task)),
+        log: say(state, { desk: e.task.department, employeeId: e.task.assignee, text: startLine(e.task) }),
       };
     case 'task-done':
       return {
@@ -81,35 +87,43 @@ function onEvent(state: OfficeState, e: CompanyEvent): OfficeState {
         tasks: replaceTask(state.tasks, e.task),
         log: e.task.department === 'dev' || e.task.department === 'qa'
           ? state.log
-          : say(state, e.task.department, `「${e.task.title}」が終わりました。`, 'good'),
+          : say(state, { desk: e.task.department, employeeId: e.task.assignee, text: `「${e.task.title}」ができました。開発部さんに渡します！`, tone: 'good' }),
       };
     case 'task-updated': {
-      const text = e.task.status === 'review'
-        ? 'できました！QA部さん、確認お願いします。'
-        : '差し戻し、了解です。直します！';
-      return { ...state, tasks: replaceTask(state.tasks, e.task), log: say(state, e.task.department, text) };
+      const text = e.task.status === 'review' ? 'できました！QA部さん、確認お願いします。' : '差し戻し、了解です。直します！';
+      return {
+        ...state,
+        tasks: replaceTask(state.tasks, e.task),
+        log: say(state, { desk: e.task.department, employeeId: e.task.assignee, text }),
+      };
     }
+    case 'handoff':
+      return state;
     case 'qa-started':
-      return { ...state, round: e.round, log: say(state, 'qa', `${e.round}回目のチェック：実際に動かしてみます…`) };
+      return { ...state, round: e.round, log: say(state, { desk: 'qa', employeeId: assigneeOf(state, 'qa'), text: `${e.round}回目のチェック：実際に動かしてみます…` }) };
     case 'bugs-found':
       return {
         ...state,
         bugs: [...state.bugs, ...e.bugs],
-        log: say(state, 'qa', `バグを${e.bugs.length}件見つけました：${e.bugs.map(bugLine).join(' / ')}`, 'bug'),
+        log: say(state, { desk: 'qa', employeeId: assigneeOf(state, 'qa'), text: `バグを${e.bugs.length}件見つけました：${e.bugs.map(bugLine).join(' / ')}`, tone: 'bug' }),
       };
     case 'fix-started':
-      return { ...state, log: say(state, 'pm', '開発部に差し戻します。') };
+      return { ...state, log: say(state, { desk: 'pm', text: '開発部に差し戻します。' }) };
     case 'qa-passed':
-      return { ...state, log: say(state, 'qa', '問題ありません。合格です！', 'good') };
+      return { ...state, log: say(state, { desk: 'qa', employeeId: assigneeOf(state, 'qa'), text: '問題ありません。合格です！', tone: 'good' }) };
     case 'gave-up':
-      return { ...state, log: say(state, 'pm', '修正の上限に達しました。いまの状態で納品します。', 'bug') };
+      return { ...state, log: say(state, { desk: 'pm', text: '修正の上限に達しました。いまの状態で納品します。', tone: 'bug' }) };
     case 'project-done':
       return {
         ...state,
         phase: 'done',
         result: e.result,
         tasks: e.result.tasks,
-        log: say(state, 'pm', e.result.passed ? '納品です！遊んでみてください。' : '納品します（直しきれていない所があります）。', e.result.passed ? 'good' : 'bug'),
+        log: say(state, {
+          desk: 'pm',
+          text: e.result.passed ? '社長、納品です！遊んでみてください。' : '納品します（直しきれていない所があります）。',
+          tone: e.result.passed ? 'good' : 'bug',
+        }),
       };
   }
 }
@@ -123,5 +137,3 @@ function startLine(task: Task): string {
 export function bugLine(b: Bug): string {
   return b.source === 'runtime' ? `［実際のエラー］${b.message}` : b.message;
 }
-
-export const WHO_NAMES: Record<LogEntry['who'], string> = { ...DEPARTMENT_NAMES, pm: 'PM', boss: '社長（あなた）' };
