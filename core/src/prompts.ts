@@ -1,0 +1,96 @@
+import { orderToText } from './hearing';
+import type { Bug, Order, Spec, Task } from './types';
+
+/** プロンプトの先頭に付ける役割の印。テスト用の偽物のAIが、どの社員への依頼かを見分けるのに使う。 */
+export const TAG = {
+  pm: '【役割:PM】',
+  planning: '【役割:企画部】',
+  design: '【役割:デザイン部】',
+  build: '【役割:開発部・作成】',
+  fix: '【役割:開発部・修正】',
+  qa: '【役割:QA部】',
+} as const;
+
+function specText(spec: Spec): string {
+  return [`概要：${spec.summary}`, '要件：', ...spec.requirements.map(r => `- ${r}`)].join('\n');
+}
+
+export function pmPlanPrompt(order: Order): string {
+  return `${TAG.pm}
+あなたはAI企業のPMです。社長からの案件を読み、要件書と部署への仕事をまとめてください。
+
+${orderToText(order)}
+
+作るものは、ブラウザで動く小さなアプリかゲームを1つのHTMLファイルにしたものです。
+開発部とQA部の仕事はこちらで必ず追加するので、tasks には企画部（planning）とデザイン部（design）の仕事を、必要な場合だけ入れてください。
+
+次の形のJSONだけを返してください。
+{"summary":"1文の概要","requirements":["満たすべき条件を3〜6個"],"tasks":[{"department":"planning または design","title":"仕事の名前","instructions":"具体的な指示"}]}`;
+}
+
+export function deptPrompt(task: Task, spec: Spec): string {
+  const tag = task.department === 'design' ? TAG.design : TAG.planning;
+  const role = task.department === 'design' ? 'デザイン部の社員' : '企画部の社員';
+  return `${tag}
+あなたはAI企業の${role}です。次の仕事をしてください。
+
+${specText(spec)}
+
+仕事：${task.title}
+指示：${task.instructions}
+
+開発部がそのまま使えるように、短い箇条書きで答えてください。`;
+}
+
+export function buildPrompt(spec: Spec, notes: Task[]): string {
+  const memo = notes
+    .filter(t => t.output)
+    .map(t => `■ ${t.title}\n${t.output}`)
+    .join('\n\n');
+  return `${TAG.build}
+あなたはAI企業の開発部の社員です。要件書と各部署のメモをもとに、アプリを作ってください。
+
+${specText(spec)}
+
+${memo ? `各部署のメモ：\n${memo}\n\n` : ''}条件：
+- 1つのHTMLファイルにCSSとJavaScriptも入れる
+- 外部のファイルやライブラリは使わない
+- 返事はHTMLだけを \`\`\`html のコードブロックで返す`;
+}
+
+export function qaPrompt(spec: Spec, html: string, runtimeBugs: Bug[]): string {
+  const runtime = runtimeBugs.length
+    ? `実際に動かしたときに出たエラー：\n${runtimeBugs.map(b => `- ${b.message}`).join('\n')}`
+    : '実際に動かしたときのエラーはありませんでした。';
+  return `${TAG.qa}
+あなたはAI企業のQA部の社員です。開発部が作ったアプリが要件を満たしているか、バグがないかを確かめてください。
+
+${specText(spec)}
+
+${runtime}
+
+コード：
+\`\`\`html
+${html}
+\`\`\`
+
+次の形のJSONだけを返してください。問題がなければ pass を true、bugs を空にしてください。
+{"pass":true,"bugs":["見つけたバグや足りない点を1つずつ"]}`;
+}
+
+export function fixPrompt(spec: Spec, html: string, bugs: Bug[]): string {
+  return `${TAG.fix}
+あなたはAI企業の開発部の社員です。QA部から差し戻されたので、指摘をすべて直してください。
+
+${specText(spec)}
+
+QA部の指摘：
+${bugs.map(b => `- ${b.source === 'runtime' ? '［実際のエラー］' : ''}${b.message}`).join('\n')}
+
+今のコード：
+\`\`\`html
+${html}
+\`\`\`
+
+直したHTMLだけを \`\`\`html のコードブロックで返してください。`;
+}

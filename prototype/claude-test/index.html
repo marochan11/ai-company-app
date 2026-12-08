@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude接続テスト</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;800&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a test bench, plain and exact
+   IDEA a lab checklist: four numbered checks, each with a result
+   PICTURE the four checks as large numbered results across the top; below, the bench for each test
+   COLOUR white / near-black, vermilion #ff4a1c for actions and failures, green for passed checks
+   TYPE Sofia Sans Condensed 800 for numerals + Noto Sans JP
+   LAYOUT laptop: checks in a row of four, tests in a 2x2 grid; phone: everything in one column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3eeea);--muted:light-dark(#555555,#b9b0aa);--line:light-dark(#e2e2e2,#3a302b);--panel:light-dark(#f5f5f4,#1d1613);--acc:#ff4a1c;--ok:light-dark(#0b7a3b,#5fd08f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 'Noto Sans JP',system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.1;margin:0 0 8px;font-weight:800;letter-spacing:-.02em}
+.lead{margin:0;color:var(--muted);max-width:62ch}
+.env{margin-top:16px;padding:12px 14px;border-left:4px solid var(--acc);background:var(--panel)}
+.env[data-ok="1"]{border-color:var(--ok)}
+.sum{border-top:6px solid var(--ink);border-bottom:1px solid var(--line)}
+.checks{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:16px}
+.checks li{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;align-items:baseline}
+.checks b{grid-row:span 2;font:800 56px/1 'Sofia Sans Condensed',sans-serif;color:var(--line)}
+.checks li[data-state=ok] b{color:var(--ok)}
+.checks li[data-state=fail] b,.checks li[data-state=warn] b{color:var(--acc)}
+.checks li[data-state=run] b{color:var(--ink)}
+.lb{font-weight:600}
+.st{font-size:14px;color:var(--muted)}
+.checks li[data-state=ok] .st{color:var(--ok)}
+.checks li[data-state=fail] .st,.checks li[data-state=warn] .st{color:var(--acc)}
+.tools{margin-top:18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:24px}
+.card{border-top:3px solid var(--ink);padding-top:14px;display:flex;flex-direction:column;gap:12px}
+.card h2{margin:0;font-size:20px;line-height:1.3}
+.card p{margin:0;color:var(--muted);font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,select{font:inherit;font-size:16px;min-height:44px;border-radius:8px}
+button{padding:0 18px;border:2px solid var(--acc);background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,select:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+select{padding:0 10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.out{margin:0;padding:12px 14px;background:var(--panel);border-radius:8px;min-height:64px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
+.meta{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.list li{display:grid;grid-template-columns:5.5em 4.5em 5em 1fr;gap:8px;padding:8px 10px;background:var(--panel);border-radius:8px;font-size:14px;align-items:baseline}
+.list .ok{color:var(--ok);font-weight:600}
+.list .ng{color:var(--acc);font-weight:600}
+.list .ms{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.list .tx{color:var(--muted);overflow-wrap:anywhere}
+.errs li{grid-template-columns:1fr}
+iframe{width:100%;border:1px solid var(--line);border-radius:8px;background:#fff}
+#f3{height:260px}
+#f4{height:110px}
+.foot{color:var(--muted);font-size:14px;border-top:1px solid var(--line)}
+#copyOut{display:none}
+@media(max-width:600px){.list li{grid-template-columns:5.5em 1fr auto}.list .tx{grid-column:1/-1}}
+@media(prefers-reduced-motion:no-preference){.checks li[data-state=run] b{animation:blink 1s infinite}}
+@keyframes blink{50%{opacity:.35}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>Claude接続テスト</h1>
+  <p class="lead">AI企業アプリを作る前に、このページから4つの前提を確かめます。上から順にボタンを押してください。</p>
+  <div id="env" class="env">Claudeとの接続を確認しています…</div>
+</div></header>
+
+<section class="band sum"><div class="wrap">
+  <ol class="checks">
+    <li id="s1" data-state="idle"><b>1</b><span class="lb">Claudeを呼べるか</span><span class="st">未実行</span></li>
+    <li id="s2" data-state="idle"><b>2</b><span class="lb">同時にいくつ送れるか</span><span class="st">未実行</span></li>
+    <li id="s3" data-state="idle"><b>3</b><span class="lb">作った物を小窓で動かせるか</span><span class="st">未実行</span></li>
+    <li id="s4" data-state="idle"><b>4</b><span class="lb">エラーを拾えるか</span><span class="st">未実行</span></li>
+  </ol>
+  <div class="tools">
+    <button id="copy" class="ghost" type="button">結果をコピー</button>
+    <span id="copied" class="meta"></span>
+  </div>
+  <pre id="copyOut" class="out"></pre>
+</div></section>
+
+<main class="band"><div class="wrap grid">
+  <section class="card">
+    <h2>1. Claudeを呼べるか</h2>
+    <p>あなたのClaudeアカウントに「こんにちは」と送り、返事を表示します。</p>
+    <div class="row"><button id="b1" type="button">こんにちはと送る</button></div>
+    <pre id="o1" class="out">まだ送っていません</pre>
+    <div id="m1" class="meta"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 同時にいくつ送れるか</h2>
+    <p>部署の社員に同時に仕事を頼み、何件成功するかを見ます。</p>
+    <div class="row">
+      <label for="n2">同時に送る数</label>
+      <select id="n2"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+      <button id="b2" type="button">同時に送る</button>
+    </div>
+    <ul id="o2" class="list"></ul>
+    <div id="m2" class="meta"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. 作った物を小窓で動かせるか</h2>
+    <p>Claudeに小さなゲームを1つのHTMLで作らせ、隔離した小窓で動かします。固定のサンプルなら、Claudeを使わずに試せます。</p>
+    <div class="row">
+      <button id="b3a" type="button">Claudeにゲームを作らせる</button>
+      <button id="b3b" class="ghost" type="button">固定のサンプルで試す</button>
+    </div>
+    <iframe id="f3" sandbox="allow-scripts" title="作ったゲームの表示"></iframe>
+    <div id="m3" class="meta"></div>
+  </section>
+
+  <section class="card">
+    <h2>4. エラーを拾えるか</h2>
+    <p>わざとバグを入れたコードを小窓で動かし、出たエラーを受け取れるか見ます。Claudeは使いません。小窓のボタンを押すとエラーが増えます。</p>
+    <div class="row"><button id="b4" class="ghost" type="button">バグ入りコードで試す</button></div>
+    <iframe id="f4" sandbox="allow-scripts" title="バグ入りコードの表示"></iframe>
+    <ul id="o4" class="list errs"></ul>
+    <div id="m4" class="meta"></div>
+  </section>
+</div></main>
+
+<footer class="band foot"><div class="wrap">1〜3の「Claude」ボタンは、あなたのClaudeの使用量を少し使います。4と固定のサンプルはAIを使いません。</div></footer>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const R = {1: '未実行', 2: '未実行', 3: '未実行', 4: '未実行'};
+const aiButtons = ['b1', 'b2', 'b3a'];
+let sample = null;
+
+function setStatus(n, state, text) {
+  const li = $('s' + n);
+  li.dataset.state = state;
+  li.querySelector('.st').textContent = text;
+  R[n] = text;
+}
+function errText(e) {
+  if (e && e.code) return e.code + (e.message ? '：' + e.message : '');
+  return String((e && e.message) || e);
+}
+aiButtons.forEach(id => { $(id).disabled = true; });
+
+(async () => {
+  try {
+    sample = window.claude && window.claude.use ? await window.claude.use('sample') : null;
+  } catch (e) { sample = null; }
+  if (sample) {
+    $('env').textContent = 'Claudeを使える状態です。ボタンを押すと、あなたのClaudeアカウントで動きます。初めて使うときは許可の確認が出ます。';
+    $('env').dataset.ok = '1';
+    aiButtons.forEach(id => { $(id).disabled = false; });
+  } else {
+    $('env').textContent = 'Claudeを使えません。claude.aiにログインした状態でこのページを開いてください。3と4の固定サンプルはこのままでも試せます。';
+    setStatus(1, 'fail', '使えない（Claudeの機能を受け取れない）');
+  }
+})();
+
+// 1. Hello
+$('b1').addEventListener('click', async () => {
+  const b = $('b1');
+  b.disabled = true;
+  $('o1').textContent = '考え中…';
+  setStatus(1, 'run', '実行中');
+  const t0 = performance.now();
+  try {
+    const r = await sample('こんにちは！あなたはAI企業アプリの新入社員です。一言で元気に自己紹介してください。', {
+      modelTier: 'quick', cache: false,
+      onText: ({text}) => { $('o1').textContent = text; }
+    });
+    const ms = Math.round(performance.now() - t0);
+    $('o1').textContent = r.text;
+    $('m1').textContent = '返事まで ' + ms + ' ms';
+    setStatus(1, 'ok', '成功（' + ms + ' ms）');
+  } catch (e) {
+    $('o1').textContent = errText(e);
+    setStatus(1, 'fail', '失敗：' + errText(e));
+  }
+  b.disabled = false;
+});
+
+// 2. Parallel
+const ROLES = [
+  {name: '企画部', p: 'あなたは企画部の社員です。「クリックゲーム」の企画を1文で答えてください。'},
+  {name: 'デザイン部', p: 'あなたはデザイン部の社員です。「クリックゲーム」の配色を1文で提案してください。'},
+  {name: '開発部', p: 'あなたは開発部の社員です。「クリックゲーム」の作り方を1文で説明してください。'},
+  {name: 'QA部', p: 'あなたはQA部の社員です。「クリックゲーム」で確かめる点を1文で挙げてください。'},
+  {name: 'PM', p: 'あなたはPMです。「クリックゲーム」の案件を1文でまとめてください。'}
+];
+function cell(cls, text) { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; }
+$('b2').addEventListener('click', async () => {
+  const b = $('b2');
+  const n = Number($('n2').value);
+  b.disabled = true;
+  const list = $('o2');
+  list.textContent = '';
+  setStatus(2, 'run', '実行中');
+  const rows = ROLES.slice(0, n).map(r => {
+    const li = document.createElement('li');
+    const st = cell('', '待機'), ms = cell('ms', ''), tx = cell('tx', '');
+    li.append(cell('', r.name), st, ms, tx);
+    list.append(li);
+    return {st, ms, tx};
+  });
+  const t0 = performance.now();
+  const codes = [];
+  const results = await Promise.allSettled(ROLES.slice(0, n).map((r, i) => {
+    const t = performance.now();
+    rows[i].st.textContent = '送信中';
+    return sample(r.p, {modelTier: 'quick', cache: false}).then(res => {
+      rows[i].st.textContent = '成功'; rows[i].st.className = 'ok';
+      rows[i].ms.textContent = Math.round(performance.now() - t) + ' ms';
+      rows[i].tx.textContent = res.text.slice(0, 80);
+    }, err => {
+      rows[i].st.textContent = '失敗'; rows[i].st.className = 'ng';
+      rows[i].ms.textContent = Math.round(performance.now() - t) + ' ms';
+      rows[i].tx.textContent = errText(err);
+      codes.push((err && err.code) || 'error');
+      throw err;
+    });
+  }));
+  const ok = results.filter(x => x.status === 'fulfilled').length;
+  const total = Math.round(performance.now() - t0);
+  $('m2').textContent = '全体で ' + total + ' ms';
+  const note = codes.length ? '、エラー：' + [...new Set(codes)].join(', ') : '';
+  setStatus(2, ok === n ? 'ok' : ok > 0 ? 'warn' : 'fail', n + '件中' + ok + '件成功（全体 ' + total + ' ms' + note + '）');
+  b.disabled = false;
+});
+
+// Sandbox runner shared by 3 and 4
+const CATCH = '<script>(function(){function s(m){m.__t="ctest";parent.postMessage(m,"*")}' +
+  'window.addEventListener("error",function(e){s({type:"error",message:String(e.message),line:e.lineno||0})});' +
+  'window.addEventListener("unhandledrejection",function(e){s({type:"error",message:"Promise: "+String(e.reason)})});' +
+  'var ce=console.error;console.error=function(){s({type:"error",message:Array.prototype.map.call(arguments,String).join(" ")});ce.apply(console,arguments)};' +
+  'window.addEventListener("load",function(){s({type:"loaded"})})})();<\/script>';
+function prepare(html) {
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + CATCH) : CATCH + html;
+}
+function runInFrame(frame, html, onError, wait = 3000) {
+  return new Promise(resolve => {
+    let done = false, method = 'blob';
+    const doc = prepare(html);
+    if (frame._h) window.removeEventListener('message', frame._h);
+    frame._h = e => {
+      if (e.source !== frame.contentWindow || !e.data || e.data.__t !== 'ctest') return;
+      if (e.data.type === 'loaded' && !done) { done = true; resolve(method); }
+      if (e.data.type === 'error' && onError) onError(e.data);
+    };
+    window.addEventListener('message', frame._h);
+    try {
+      frame.removeAttribute('srcdoc');
+      frame.src = URL.createObjectURL(new Blob([doc], {type: 'text/html'}));
+    } catch (e) { /* fall through to srcdoc */ }
+    setTimeout(() => {
+      if (done) return;
+      method = 'srcdoc';
+      frame.removeAttribute('src');
+      frame.srcdoc = doc;
+      setTimeout(() => { if (!done) { done = true; resolve(null); } }, wait);
+    }, wait);
+  });
+}
+
+// 3. Run a made thing
+const DEMO = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#fff3ee;color:#111}button{font-size:22px;padding:14px 22px;border-radius:12px;border:0;background:#ff4a1c;color:#fff}</style></head><body><div style="text-align:center"><p id="s">スコア：0</p><button id="b">クリック！</button></div><script>let n=0;document.getElementById('b').onclick=()=>{n++;document.getElementById('s').textContent='スコア：'+n};<\/script></body></html>`;
+function extractHtml(text) {
+  const m = text.match(/```(?:html)?\s*([\s\S]*?)```/i);
+  if (m) return m[1];
+  return /<(html|body|!doctype)/i.test(text) ? text : null;
+}
+async function test3(html, label) {
+  const errs = [];
+  setStatus(3, 'run', '小窓で読み込み中');
+  $('m3').textContent = label + 'を小窓で読み込み中…';
+  const method = await runInFrame($('f3'), html, d => { errs.push(d.message); $('m3').textContent = label + '：エラー ' + errs.length + '件（' + d.message + '）'; });
+  if (method) {
+    $('m3').textContent = label + 'を小窓で動かしました（読み込み方法：' + method + '）' + (errs.length ? '、エラー ' + errs.length + '件' : '');
+    setStatus(3, 'ok', '成功（' + label + '、' + method + '）');
+  } else {
+    $('m3').textContent = label + 'を小窓で読み込めませんでした（blob と srcdoc の両方を試しました）';
+    setStatus(3, 'fail', '失敗：小窓で読み込めない');
+  }
+}
+$('b3b').addEventListener('click', () => test3(DEMO, '固定のサンプル'));
+$('b3a').addEventListener('click', async () => {
+  const b = $('b3a');
+  b.disabled = true;
+  setStatus(3, 'run', 'Claudeが作成中');
+  $('m3').textContent = 'Claudeがゲームを作っています…';
+  try {
+    const r = await sample('クリックすると点数が増える、とても小さなゲームを1つのHTMLファイルで作ってください。CSSとJavaScriptも同じファイルに入れ、外部のファイルやライブラリは使わないでください。返事はHTMLだけを```htmlのコードブロックで返してください。', {
+      cache: false,
+      onText: ({text}) => { $('m3').textContent = 'Claudeがゲームを作っています…（' + text.length + '文字）'; }
+    });
+    const html = extractHtml(r.text);
+    if (!html) {
+      $('m3').textContent = '返事からHTMLを取り出せませんでした';
+      setStatus(3, 'fail', '失敗：HTMLを取り出せない');
+    } else {
+      await test3(html, 'Claudeが作ったゲーム');
+    }
+  } catch (e) {
+    $('m3').textContent = errText(e);
+    setStatus(3, 'fail', '失敗：' + errText(e));
+  }
+  b.disabled = false;
+});
+
+// 4. Catch errors
+const BUGGY = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:sans-serif;margin:0;padding:16px;background:#fff;color:#111}button{font-size:18px;padding:10px 16px}</style></head><body><button id="b">押すとバグ</button><script>document.getElementById('b').onclick=function(){scoree++;};setTimeout(function(){undefinedFunction();},300);var box=null;box.textContent='x';<\/script></body></html>`;
+$('b4').addEventListener('click', async () => {
+  const list = $('o4');
+  list.textContent = '';
+  let count = 0;
+  setStatus(4, 'run', '実行中');
+  $('m4').textContent = 'バグ入りコードを動かしています…';
+  const method = await runInFrame($('f4'), BUGGY, d => {
+    count++;
+    const li = document.createElement('li');
+    li.textContent = (d.line ? d.line + '行目：' : '') + d.message;
+    list.append(li);
+    setStatus(4, 'ok', '成功（' + count + '件のエラーを取得）');
+    $('m4').textContent = '受け取ったエラー：' + count + '件';
+  });
+  if (!method) {
+    setStatus(4, 'fail', '失敗：小窓で読み込めない');
+    $('m4').textContent = '小窓で読み込めませんでした';
+    return;
+  }
+  setTimeout(() => {
+    if (count === 0) { setStatus(4, 'fail', '失敗：エラーを受け取れない'); $('m4').textContent = 'エラーを1件も受け取れませんでした'; }
+  }, 1500);
+});
+
+// Copy summary
+$('copy').addEventListener('click', async () => {
+  const d = new Date();
+  const text = 'Claude接続テストの結果（' + d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + '）\n' +
+    '1. Claudeを呼べるか：' + R[1] + '\n2. 同時にいくつ送れるか：' + R[2] + '\n3. 作った物を小窓で動かせるか：' + R[3] + '\n4. エラーを拾えるか：' + R[4];
+  try {
+    await navigator.clipboard.writeText(text);
+    $('copied').textContent = 'コピーしました';
+    $('copyOut').style.display = 'none';
+  } catch (e) {
+    $('copied').textContent = 'コピーできなかったので、下の文章を選んでコピーしてください';
+    $('copyOut').textContent = text;
+    $('copyOut').style.display = 'block';
+  }
+});
+}
+</script>
+</body>
+</html>
