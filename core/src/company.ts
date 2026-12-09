@@ -1,9 +1,9 @@
 import type { AIClient } from './ai';
 import { asStringArray, extractHtml, extractJson } from './parse';
-import { buildPrompt, deptPrompt, fixPrompt, pmPlanPrompt, qaPrompt, type PromptContext } from './prompts';
-import { kindName, kindOf } from './hearing';
+import { buildPrompt, deptPrompt, fixPrompt, interviewPrompt, MAX_QUESTIONS, pmPlanPrompt, qaPrompt, revisePrompt, type PromptContext } from './prompts';
+import { isOrderKind, kindName, kindOf } from './hearing';
 import { pickEmployee, staffContext, type CompanyBook } from './staff';
-import type { Bug, CompanyEvent, DepartmentId, Desk, Handoff, Order, OrderKind, ProjectResult, Spec, Task } from './types';
+import type { Bug, CompanyEvent, DepartmentId, Desk, Handoff, InterviewStep, InterviewTurn, Order, OrderKind, ProjectResult, Spec, Task } from './types';
 
 export interface CompanyDeps {
   ai: AIClient;
@@ -64,6 +64,27 @@ const copy = (t: Task): Task => ({ ...t });
 export interface ProjectPlan {
   spec: Spec;
   tasks: Task[];
+  /** 追加注文（改修）のときの、前のコードと注文の内容 */
+  base?: { html: string; request: string };
+  /** 何版目か（最初は1） */
+  revision?: number;
+}
+
+/**
+ * 納品したものへの追加注文（改修）の計画を作る。AIは使わない。
+ * 前回と同じ開発部とQA部の担当が、前のコードをもとに直して確かめる。
+ */
+export function planRevision(prev: ProjectResult, request: string): ProjectPlan {
+  const text = request.trim();
+  if (!text) throw new Error('追加注文の内容がありません');
+  const revision = (prev.revision ?? 1) + 1;
+  const assignee = (d: DepartmentId) => prev.tasks.find(t => t.department === d)?.assignee;
+  const tasks: Task[] = [
+    { id: `r${revision}-dev`, department: 'dev', title: `追加注文を反映する（第${revision}版）`, instructions: text, status: 'todo', assignee: assignee('dev') },
+    { id: `r${revision}-qa`, department: 'qa', title: '動作を確かめる', instructions: '追加注文が反映され、これまでの要件も守られているかを確かめる', status: 'todo', assignee: assignee('qa') },
+  ];
+  const spec: Spec = { ...prev.spec, requirements: [...prev.spec.requirements, `追加注文：${text}`] };
+  return { spec, tasks, base: { html: prev.html, request: text }, revision };
 }
 
 /** 担当の社員の設定から、依頼文に入れる内容を作る */
@@ -124,7 +145,8 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
 
   // 2. 企画部とデザイン部は同時に作業する
   const prepTasks = tasks.filter(t => PREP_DEPARTMENTS.includes(t.department));
-  if (prepTasks.length === 0) hand('pm', 'dev', '要件書');
+  if (plan.base) hand('pm', 'dev', '追加注文');
+  else if (prepTasks.length === 0) hand('pm', 'dev', '要件書');
   await Promise.all(prepTasks.map(async task => {
     hand('pm', task.department, '指示書');
     task.status = 'doing';
@@ -138,7 +160,10 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
   // 3. 開発部が作る
   devTask.status = 'doing';
   emit({ type: 'task-started', task: copy(devTask) });
-  let html = requireHtml(await ai.ask(buildPrompt(spec, prepTasks, ctx(devTask)), { tier: 'complex' }));
+  const firstPrompt = plan.base
+    ? revisePrompt(spec, plan.base.html, plan.base.request, ctx(devTask))
+    : buildPrompt(spec, prepTasks, ctx(devTask));
+  let html = requireHtml(await ai.ask(firstPrompt, { tier: 'complex' }));
   devTask.output = html;
   devTask.status = 'review';
   updated(devTask);
@@ -191,7 +216,28 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
   hand('qa', 'pm', '検査結果');
   hand('pm', 'boss', '納品物');
 
-  const result: ProjectResult = { kind, spec, tasks: tasks.map(copy), html, qaRounds: round, bugsFound, passed };
+  const result: ProjectResult = { kind, spec, tasks: tasks.map(copy), html, qaRounds: round, bugsFound, passed, revision: plan.revision ?? 1 };
   emit({ type: 'project-done', result });
   return result;
+}
+
+/** AIの返事から、相談の1回分を読み取る */
+export function parseInterview(text: string): InterviewStep {
+  const raw = extractJson<{ kind?: unknown; draft?: unknown; done?: unknown; question?: unknown; choices?: unknown }>(text);
+  const draft = typeof raw.draft === 'string' ? raw.draft.trim() : '';
+  const question = typeof raw.question === 'string' && raw.question.trim() ? raw.question.trim() : undefined;
+  const done = raw.done === true || !question;
+  const step: InterviewStep = { done, question: done ? undefined : question, choices: done ? [] : asStringArray(raw.choices).slice(0, 4), draft };
+  if (isOrderKind(raw.kind)) step.kind = raw.kind;
+  return step;
+}
+
+/** 0. 案件を出す前に、PMが社長に質問して指示文を育てる（1回分）。 */
+export async function interviewStep(order: Order, turns: InterviewTurn[], deps: Pick<CompanyDeps, 'ai' | 'book'>): Promise<InterviewStep> {
+  const step = parseInterview(
+    await deps.ai.ask(interviewPrompt(order, turns, contextFor(deps.book, 'pm', kindOf(order))), { tier: 'default' }),
+  );
+  // 上限まで聞いたら、AIが質問を返してきても終わりにする
+  if (turns.length >= MAX_QUESTIONS) return { ...step, done: true, question: undefined, choices: [] };
+  return step;
 }

@@ -1,7 +1,7 @@
-import type { Bug, CompanyEvent, DepartmentId, Desk, ProjectResult, Task } from '../../core/src/types';
+import type { Bug, CompanyEvent, DepartmentId, Desk, InterviewStep, InterviewTurn, Order, ProjectResult, Task } from '../../core/src/types';
 import type { ProjectPlan } from '../../core/src/company';
 
-export type Phase = 'order' | 'planning' | 'review' | 'working' | 'done' | 'error';
+export type Phase = 'order' | 'interview' | 'planning' | 'review' | 'working' | 'done' | 'error';
 
 export interface LogEntry {
   id: number;
@@ -11,7 +11,7 @@ export interface LogEntry {
   text: string;
   tone?: 'bug' | 'good';
   /** 要件書のカード（発注ボタン付き）として出す */
-  kind?: 'spec';
+  kind?: 'spec' | 'question';
 }
 
 export interface OfficeState {
@@ -23,16 +23,31 @@ export interface OfficeState {
   bugs: Bug[];
   result: ProjectResult | null;
   error: string | null;
+  /** PMとの相談（指示文づくり）の様子 */
+  interview: Interview | null;
+}
+
+export interface Interview {
+  order: Order;
+  turns: InterviewTurn[];
+  /** PMの最新の返事。考え中はnull */
+  current: InterviewStep | null;
 }
 
 export const initialState: OfficeState = {
-  phase: 'order', plan: null, tasks: [], log: [], round: 0, bugs: [], result: null, error: null,
+  phase: 'order', plan: null, tasks: [], log: [], round: 0, bugs: [], result: null, error: null, interview: null,
 };
 
 export type Action =
-  | { type: 'ordered'; request: string }
+  | { type: 'ordered'; request: string; keepLog?: boolean }
+  /** PMとの相談 */
+  | { type: 'interview-start'; order: Order }
+  | { type: 'interview-step'; step: InterviewStep }
+  | { type: 'interview-answer'; answer: string }
   | { type: 'event'; event: CompanyEvent }
   | { type: 'approved' }
+  /** 納品したものへの追加注文 */
+  | { type: 'revise'; request: string; plan: ProjectPlan }
   | { type: 'failed'; message: string }
   | { type: 'reset' };
 
@@ -52,7 +67,29 @@ const assigneeOf = (state: OfficeState, department: DepartmentId) =>
 export function reducer(state: OfficeState, action: Action): OfficeState {
   switch (action.type) {
     case 'ordered':
+      if (action.keepLog) return { ...initialState, phase: 'planning', interview: state.interview, log: say(state, { desk: 'pm', text: 'この指示文で、要件書をまとめます…' }) };
       return { ...initialState, phase: 'planning', log: say(initialState, { desk: 'boss', text: action.request }) };
+    case 'interview-start': {
+      const log = say(initialState, { desk: 'boss', text: action.order.request });
+      return { ...initialState, phase: 'interview', interview: { order: action.order, turns: [], current: null }, log: [...log, { id: nextLogId++, desk: 'pm', text: '社長の席で、社長と指示文を相談しています。' }] };
+    }
+    case 'interview-step': {
+      if (!state.interview) return state;
+      const { step } = action;
+      const order = step.kind ? { ...state.interview.order, kind: step.kind } : state.interview.order;
+      return { ...state, interview: { ...state.interview, order, current: step } };
+    }
+    case 'interview-answer': {
+      const iv = state.interview;
+      if (!iv?.current?.question) return state;
+      const turn = { question: iv.current.question, choices: iv.current.choices, answer: action.answer };
+      return { ...state, interview: { ...iv, turns: [...iv.turns, turn], current: null } };
+    }
+    case 'revise': {
+      let log = say(state, { desk: 'boss', text: `追加注文：${action.request}` });
+      log = [...log, { id: nextLogId++, desk: 'pm', text: `追加注文、承りました。第${action.plan.revision ?? 2}版として、開発部に改修をお願いします。` }];
+      return { ...state, phase: 'working', plan: action.plan, tasks: action.plan.tasks, log, round: 0, bugs: [], error: null };
+    }
     case 'approved':
       return { ...state, phase: 'working', log: say(state, { desk: 'boss', text: 'この内容で発注します！' }) };
     case 'failed':
@@ -129,7 +166,7 @@ function onEvent(state: OfficeState, e: CompanyEvent): OfficeState {
 }
 
 function startLine(task: Task): string {
-  if (task.department === 'dev') return '要件書とメモを読んで、作り始めます！';
+  if (task.department === 'dev') return task.id.startsWith('r') ? '追加注文を読んで、前のものを直します！' : '要件書とメモを読んで、作り始めます！';
   if (task.department === 'qa') return 'テストの準備をします。';
   return `「${task.title}」に取りかかります。`;
 }

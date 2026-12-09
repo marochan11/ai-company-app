@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { AIClient } from '../../core/src/ai';
-import { executeProject, planProject } from '../../core/src/company';
+import { executeProject, interviewStep, planProject, planRevision } from '../../core/src/company';
 import type { CompanyBook, Skill } from '../../core/src/staff';
 import type { CompanyEvent, Order } from '../../core/src/types';
+import { guessKind } from '../../core/src/hearing';
 import { connectClaude, explainError } from './ai/artifact';
 import { createPracticeAI } from './ai/practice';
 import { baseBook, loadLearned, saveLearned, withLearned, type LearnedSkills } from './company';
@@ -43,7 +44,7 @@ export function App() {
   }, []);
 
   const usingPractice = practice || connection !== 'claude';
-  const working = state.phase === 'planning' || state.phase === 'review' || state.phase === 'working';
+  const working = state.phase === 'interview' || state.phase === 'planning' || state.phase === 'review' || state.phase === 'working';
 
   const listener = (id: number) => (event: CompanyEvent) => {
     if (runId.current !== id) return;
@@ -54,16 +55,19 @@ export function App() {
     dispatch({ type: 'event', event });
   };
 
+  /** 社長の席から案件が来たら、まずPMが質問して指示文を一緒に作る */
   const order = useCallback(
-    async (o: Order) => {
+    async (text: string) => {
       const id = ++runId.current;
+      const o: Order = { kind: guessKind(text), request: text, answers: {} };
       const ai = usingPractice || !claude ? createPracticeAI(o.kind) : claude;
       aiRef.current = ai;
       bookRef.current = book;
-      dispatch({ type: 'ordered', request: o.request });
+      dispatch({ type: 'interview-start', order: o });
       setFlights(f => [...f, { id: flightId++, from: 'boss', to: 'pm', item: '案件', kind: 'doc' }]);
       try {
-        await planProject(o, { ai, book, onEvent: listener(id) });
+        const step = await interviewStep(o, [], { ai, book });
+        if (runId.current === id) dispatch({ type: 'interview-step', step });
       } catch (e) {
         if (runId.current === id) dispatch({ type: 'failed', message: explainError(e) });
       }
@@ -71,12 +75,55 @@ export function App() {
     [usingPractice, claude, book],
   );
 
+  const answer = async (text: string) => {
+    const iv = state.interview;
+    if (!iv?.current?.question || !aiRef.current) return;
+    const id = runId.current;
+    const turns = [...iv.turns, { question: iv.current.question, choices: iv.current.choices, answer: text }];
+    dispatch({ type: 'interview-answer', answer: text });
+    try {
+      const step = await interviewStep(iv.order, turns, { ai: aiRef.current, book: bookRef.current });
+      if (runId.current === id) dispatch({ type: 'interview-step', step });
+    } catch (e) {
+      if (runId.current === id) dispatch({ type: 'failed', message: explainError(e) });
+    }
+  };
+
+  /** 育った指示文を付けて、PMが要件書をまとめる */
+  const finishInterview = async () => {
+    const iv = state.interview;
+    if (!iv || !aiRef.current) return;
+    const id = ++runId.current;
+    const draft = iv.current?.draft.trim();
+    const o: Order = { ...iv.order, brief: draft || undefined };
+    dispatch({ type: 'ordered', request: o.request, keepLog: true });
+    try {
+      await planProject(o, { ai: aiRef.current, book: bookRef.current, onEvent: listener(id) });
+    } catch (e) {
+      if (runId.current === id) dispatch({ type: 'failed', message: explainError(e) });
+    }
+  };
+
   const approve = async () => {
     if (!state.plan || !aiRef.current) return;
     const id = runId.current;
     dispatch({ type: 'approved' });
     try {
       await executeProject(state.plan, { ai: aiRef.current, book: bookRef.current, runHtml: html => runHtml(html), onEvent: listener(id) });
+    } catch (e) {
+      if (runId.current === id) dispatch({ type: 'failed', message: explainError(e) });
+    }
+  };
+
+  /** 納品したものへの追加注文。PMは考えずに、前回と同じ開発部とQA部が直す。 */
+  const revise = async (request: string) => {
+    if (!state.result || !aiRef.current) return;
+    const id = ++runId.current;
+    const plan = planRevision(state.result, request);
+    dispatch({ type: 'revise', request, plan });
+    setFlights(f => [...f, { id: flightId++, from: 'boss', to: 'pm', item: '追加注文', kind: 'doc' }]);
+    try {
+      await executeProject(plan, { ai: aiRef.current, book: bookRef.current, runHtml: html => runHtml(html), onEvent: listener(id) });
     } catch (e) {
       if (runId.current === id) dispatch({ type: 'failed', message: explainError(e) });
     }
@@ -133,9 +180,9 @@ export function App() {
         <div className="min-w-0 space-y-4">
           <Office book={book} phase={state.phase} tasks={state.tasks} onOpen={e => setOpenId(e.id)} />
           <div className="grid gap-4 md:grid-cols-[19rem_minmax(0,1fr)]">
-            <CeoDesk busy={working} onOrder={order} />
+            <CeoDesk book={book} phase={state.phase} interview={state.interview} onOrder={order} onAnswer={answer} onFinish={finishInterview} onCancel={reset} />
             <div className="min-w-0 space-y-4">
-              {state.phase === 'done' && state.result && <Result result={state.result} onNew={reset} />}
+              {state.phase === 'done' && state.result && <Result result={state.result} onRevise={revise} onNew={reset} />}
               {state.phase === 'error' && (
                 <div className="animate-pop rounded-3xl border border-red-200 bg-red-50 p-5">
                   <p className="font-bold text-red-800">うまく進められませんでした</p>

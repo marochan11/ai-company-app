@@ -16,6 +16,12 @@ export interface Order {
   kind?: OrderKind;
   request: string;
   answers: Record<string, string>;
+  /** 作るものに入れる情報（店名・発表のタイトルなど、入力欄のid → 中身） */
+  details?: Record<string, string>;
+  /** 社長が自由に書き足したひとこと */
+  note?: string;
+  /** PMと相談してまとめた指示文（いちばん大事な情報） */
+  brief?: string;
 }
 
 /** PMがまとめる要件書。 */
@@ -67,6 +73,8 @@ export interface ProjectResult {
   qaRounds: number;
   bugsFound: Bug[];
   passed: boolean;
+  /** 何版目か（追加注文のたびに増える） */
+  revision?: number;
 }
 
 /** 画面に知らせる会社の出来事。画面はこれを受け取ってカンバンやキャラを動かす。 */
@@ -85,3 +93,22 @@ export type CompanyEvent =
   | { type: 'qa-passed'; round: number }
   | { type: 'gave-up'; round: number; bugs: Bug[] }
   | { type: 'project-done'; result: ProjectResult };
+
+/** PMの質問と、社長の答え */
+export interface InterviewTurn {
+  question: string;
+  choices: string[];
+  answer: string;
+}
+
+/** PMとの相談の1回分。次の質問と、ここまでで育った指示文。 */
+export interface InterviewStep {
+  /** これで十分なので、質問は終わり */
+  done: boolean;
+  question?: string;
+  choices: string[];
+  /** 社長の言葉としてまとめた指示文 */
+  draft: string;
+  /** PMが判断した、作るものの種類 */
+  kind?: OrderKind;
+}

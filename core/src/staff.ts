@@ -180,5 +180,5 @@ export function pickEmployee(book: CompanyBook, department: StaffDepartment, ord
   }
   const pick = staff[order.request.length % staff.length]!;
   const strength = pick.strengths[0];
-  return { employee: pick, reason: strength ? `${strength}が得意な${surname(pick)}さん` : `${surname(pick)}さん` };
+  return { employee: pick, reason: strength ? `「${strength}」が得意な${surname(pick)}さん` : `${surname(pick)}さん` };
 }

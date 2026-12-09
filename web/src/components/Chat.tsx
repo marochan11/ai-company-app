@@ -20,7 +20,7 @@ export function Chat({ book, log, phase, plan, onApprove, onRedo }: Props) {
   useEffect(() => {
     const el = list.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [log.length]);
+  }, [log.length, phase]);
 
   const speaker = (l: LogEntry) =>
     l.desk === 'boss' ? undefined

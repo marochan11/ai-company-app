@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { executeProject, planProject, runProject } from '../src/company';
+import { executeProject, planProject, planRevision, runProject } from '../src/company';
 import { FakeAI, type FakeRule } from '../src/fake-ai';
 import { TAG } from '../src/prompts';
 import type { CompanyEvent, Order } from '../src/types';
@@ -133,5 +133,34 @@ describe('runProject', () => {
   it('開発部の返事にHTMLがなければエラーにする', async () => {
     const ai = new FakeAI(rules({ build: 'すみません、作れませんでした' }));
     await expect(runProject(ORDER, { ai })).rejects.toThrow('HTML');
+  });
+});
+
+describe('追加注文（改修）', () => {
+  it('前のコードをもとに開発部が改修し、QAが確かめて第2版になる', async () => {
+    const ai = new FakeAI([
+      ...rules(),
+      { match: TAG.revise, reply: '```html\n<!DOCTYPE html><button>v1 赤</button>\n```' },
+    ]);
+    const first = await runProject(ORDER, { ai });
+    const plan = planRevision(first, 'ボタンを赤くして');
+    expect(plan.tasks.map(t => t.department)).toEqual(['dev', 'qa']);
+    expect(plan.spec.requirements.at(-1)).toBe('追加注文：ボタンを赤くして');
+    const events: CompanyEvent[] = [];
+    const second = await executeProject(plan, { ai, onEvent: e => events.push(e) });
+    expect(second.revision).toBe(2);
+    expect(second.html).toContain('赤');
+    const revise = ai.calls.find(c => c.prompt.includes(TAG.revise))!;
+    expect(revise.prompt).toContain('ボタンを赤くして');
+    expect(revise.prompt).toContain('v1'); // 前のコードが入っている
+    expect(revise.options?.tier).toBe('complex');
+    // 企画部とデザイン部は呼ばない（最初の1回だけ）
+    expect(ai.callsWith(TAG.planning)).toBe(1);
+    expect(events.some(e => e.type === 'handoff' && e.item === '追加注文')).toBe(true);
+  });
+
+  it('空の追加注文は受け付けない', async () => {
+    const first = await runProject(ORDER, { ai: new FakeAI(rules()) });
+    expect(() => planRevision(first, '  ')).toThrow('追加注文');
   });
 });

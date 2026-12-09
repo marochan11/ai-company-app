@@ -85,6 +85,57 @@ export function createPracticeAI(kind: OrderKind = 'game', speed = 1): FakeAI {
     { match: TAG.design, reply: f.design, delayMs: ms(3400) },
     { match: TAG.build, reply: f.v1, delayMs: ms(4000) },
     { match: TAG.fix, reply: f.v2, delayMs: ms(3000) },
+    { match: TAG.revise, reply: practiceRevision, delayMs: ms(3500) },
+    { match: TAG.interview, reply: practiceInterview, delayMs: ms(1200) },
     { match: TAG.qa, reply: '{"pass":true,"bugs":[]}', delayMs: ms(2200) },
   ]);
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+/** 練習モードの追加注文：前のコードに「追加注文を反映しました」の札を付けて返す */
+export function practiceRevision(_n: number, prompt: string): string {
+  const html = prompt.match(/# 今のコード\n```html\n([\s\S]*?)\n```/)?.[1] ?? '<!DOCTYPE html><p>（前のコード）</p>';
+  const request = prompt.match(/# 追加注文\n([\s\S]*?)\n\n# /)?.[1]?.trim() ?? '';
+  const badge = `<div style="position:fixed;top:8px;right:8px;z-index:99;background:#6b4eff;color:#fff;padding:6px 12px;border-radius:999px;font:bold 12px sans-serif;box-shadow:0 2px 8px #0003">追加注文を反映：${esc(request).slice(0, 40)}</div>`;
+  const out = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${badge}</body>`) : html + badge;
+  return '```html\n' + out + '\n```';
+}
+
+/** 練習モードの相談：作るものごとに、決まった質問を3つ順番に聞く */
+const PRACTICE_QUESTIONS: Record<string, { q: string; choices: string[]; write: (a: string) => string }[]> = {
+  ゲーム: [
+    { q: 'だれが遊ぶゲームにしますか？', choices: ['小学生', '友だちどうし', '大人のひまつぶし'], write: a => `遊ぶのは${a}。` },
+    { q: 'どんな遊びにしますか？', choices: ['落ちてくる物をよける', '問題に答えていく', 'ボタンをたくさん押す'], write: a => `遊びは「${a}」。` },
+{ q: '1回はどのくらいの長さにしますか？', choices: ['30秒くらい', '1分くらい', '3ステージ'], write: a => `長さは${a}。` },
+    { q: 'どんなふうに終わるのがいいですか？', choices: ['制限時間で終わる', 'ミスしたら終わる', 'ゴールしたら終わる'], write: a => `${a}ようにしてほしい。` },
+  ],
+  Webページ: [
+    { q: 'このページのいちばんの目的は何ですか？', choices: ['お客さんを増やしたい', 'お店や人を知ってほしい', '申し込みを集めたい'], write: a => `目的は「${a}」。` },
+    { q: 'どんな人に見てほしいですか？', choices: ['近所に住んでいる人', '初めて知った人', '前から知っている人'], write: a => `見る人は${a}。` },
+{ q: 'ページは何ページにしますか？', choices: ['1枚のページ', 'タブで3ページ', 'おまかせ'], write: a => (a === 'おまかせ' ? '' : `ページは${a}。`) },
+    { q: '上から、どんな順番で見せますか？', choices: ['お悩み → サービス内容 → 進め方 → よくある質問 → お問い合わせ', '紹介 → メニュー → アクセス', 'おまかせ'], write: a => (a === 'おまかせ' ? '' : `内容は${a}の順に。`) },
+  ],
+  プレゼン: [
+    { q: 'だれに向けた発表ですか？', choices: ['クラスや授業', '会社の人', '初めて会う人'], write: a => `見せる相手は${a}。` },
+    { q: 'いちばん伝えたいことは何ですか？', choices: ['なぜ大事なのか', 'やり方・手順', '提案して決めてほしいこと'], write: a => `いちばん伝えたいのは「${a}」。` },
+{ q: '何枚にしますか？', choices: ['3枚', '5枚', '8枚'], write: a => `枚数は${a}。` },
+    { q: 'どんな順番で話しますか？', choices: ['表紙 → 問題 → 理由 → 解決 → まとめ', '表紙 → 結論 → 理由 → まとめ', 'おまかせ'], write: a => (a === 'おまかせ' ? '' : `順番は${a}。`) },
+  ],
+  ツール: [
+    { q: 'だれが、どんな場面で使いますか？', choices: ['自分が毎日', '友だちと集まったとき', 'お店や仕事で'], write: a => `使うのは${a}。` },
+    { q: '今はどうしていますか？', choices: ['電卓で計算している', '紙にメモしている', '頭で考えている'], write: a => `今は${a}ので、もっと楽にしたい。` },
+    { q: '使う流れはどうしますか？', choices: ['入れる → すぐ結果が出る', '入れる → ボタンで計算 → 結果', 'おまかせ'], write: a => (a === 'おまかせ' ? '' : `流れは「${a}」。`) },
+  ],
+};
+
+export function practiceInterview(_n: number, prompt: string): string {
+  const kind = prompt.match(/作るもの：(\S+)/)?.[1] ?? 'ゲーム';
+  const request = prompt.match(/案件：(.+)/)?.[1]?.trim() ?? '';
+  const answers = [...prompt.matchAll(/社長の答え：(.+)/g)].map(m => m[1]!.trim());
+  const qs = PRACTICE_QUESTIONS[kind] ?? PRACTICE_QUESTIONS['ゲーム']!;
+  const opening = /(ほしい|たい|して|作って)$/.test(request) ? `${request}。` : `${request}を作ってほしい。`;
+  const draft = [opening, ...answers.map((a, i) => qs[i]?.write(a) ?? `${a}。`)].filter(Boolean).join('');
+  const next = qs[answers.length];
+  return '```json\n' + JSON.stringify(next ? { draft, done: false, question: next.q, choices: next.choices } : { draft, done: true }) + '\n```';
 }

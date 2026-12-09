@@ -1,13 +1,15 @@
-import { kindName, orderToText } from './hearing';
-import type { Bug, Order, Spec, Task } from './types';
+import { BRIEF_POINTS, kindName, kindOf, orderToText } from './hearing';
+import type { Bug, InterviewTurn, Order, Spec, Task } from './types';
 
 /** プロンプトの先頭に付ける役割の印。テスト用の偽物のAIが、どの社員への依頼かを見分けるのに使う。 */
 export const TAG = {
   pm: '【役割:PM】',
+  interview: '【役割:PM・相談】',
   planning: '【役割:企画部】',
   design: '【役割:デザイン部】',
   build: '【役割:開発部・作成】',
   fix: '【役割:開発部・修正】',
+  revise: '【役割:開発部・改修】',
   qa: '【役割:QA部】',
 } as const;
 
@@ -52,7 +54,7 @@ function specText(spec: Spec): string {
 
 export function pmPlanPrompt(order: Order, ctx?: PromptContext): string {
   return `${TAG.pm}
-${intro('PM', ctx)}社長からの案件を読み、要件書と部署への仕事をまとめてください。
+${intro('PM', ctx)}案件を読み、要件書と部署への仕事をまとめてください。
 
 ${contextBlock(ctx)}# 今回の案件
 ${orderToText(order)}
@@ -135,4 +137,64 @@ ${html}
 \`\`\`
 
 直したHTMLだけを \`\`\`html のコードブロックで返してください。`;
+}
+
+/** 納品したものへの追加注文（改修）。前のコードをもとに、頼まれた所だけを変える。 */
+export function revisePrompt(spec: Spec, html: string, request: string, ctx?: PromptContext): string {
+  return `${TAG.revise}
+${intro('開発部の社員', ctx)}納品したものに追加注文が来たので、前のコードをもとに改修してください。
+
+${contextBlock(ctx)}# 要件書（これまでの約束）
+${specText(spec)}
+
+# 追加注文
+${request}
+
+# 今のコード
+\`\`\`html
+${html}
+\`\`\`
+
+# 条件
+- 追加注文の所だけを変え、ほかの動いている所は壊さない
+- 要件書の約束は、これまでどおり守る
+- 直したHTMLの全体だけを \`\`\`html のコードブロックで返す`;
+}
+
+/** 相談で聞く質問の上限。これを超えたら質問せずに指示文を仕上げる。 */
+export const MAX_QUESTIONS = 6;
+
+/**
+ * PMが社長と相談して、指示文を育てる。
+ * 足りないことを1つだけ、選択肢つきで聞き、ここまでの話を社長の言葉で指示文にまとめる。
+ */
+export function interviewPrompt(order: Order, turns: InterviewTurn[], ctx?: PromptContext): string {
+  const points = BRIEF_POINTS[kindOf(order)].map(p => `- ${p}`).join('\n');
+  const history = turns.length
+    ? turns.map((t, i) => `Q${i + 1}. ${t.question}\n社長の答え：${t.answer}`).join('\n')
+    : '（まだ質問していません）';
+  const last = turns.length >= MAX_QUESTIONS;
+  return `${TAG.interview}
+${intro('PM', ctx)}社長と相談して、開発チームに渡す「指示文」を一緒に作ってください。社長はプログラミングやデザインを知らない人です。
+
+${contextBlock(ctx)}# 社長からの最初の案件
+${orderToText(order)}
+
+# 指示文に入れること（内容と流れ）
+${points}
+
+# ここまでの相談
+${history}
+
+# やること
+1. ここまでに分かったことだけを使い、社長の言葉（「〜してほしい」）で指示文をまとめる。分からないことは書かない。数字や名前を作らない
+2. ${last ? 'もう質問はしない。done を true にする' : '「指示文に入れること」のうち、まだ分からない大事なことを1つだけ質問する。十分に分かったら done を true にする'}
+- 質問は短く、やさしい言葉で1つだけ。choices には、そのまま答えにできる具体的な選択肢を3〜4個入れる（「その他」は入れない）
+- 指示文に書くのは「内容」と「流れ」だけ。目的・見る人・伝えたいこと・ページ数（枚数）・見せる順番を、分かっている所だけ書く
+- 見せる順番が分かったら、指示文の中で「お悩み → サービス内容 → 進め方」のように矢印でつなぐ
+- kind には、作るもの（game ゲーム／web Webページ／slides プレゼン／tool ツール）のうち案件に合うものを入れる。上の「作るもの」は仮なので、合わなければ直す
+- 雰囲気・色・スマホでの見え方・書かないこと・技術的なことは、指示文に書かず、質問もしない（別の所で決める）
+
+次の形のJSONだけを返してください。
+{"kind":"web","draft":"ここまでの指示文","done":false,"question":"次の質問","choices":["選択肢1","選択肢2","選択肢3"]}`;
 }

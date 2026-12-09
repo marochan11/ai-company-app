@@ -31,9 +31,9 @@ section{max-width:720px;margin:0 auto;padding:32px 20px}h2{border-left:6px solid
 <nav><a href="#menu">メニュー</a><a href="#about">お店のこと</a><a href="#access">アクセス</a></nav>
 <section><div class="photo">（お店の写真が入る場所）</div></section>
 <section id="menu"><h2>人気のパン</h2><ul class="menu"><li>こむぎ食パン<br>380円</li><li>クリームパン<br>180円</li><li>くるみパン<br>220円</li></ul></section>
-<section id="about"><h2>お店のこと</h2><p>朝7時から、国産小麦のパンを焼いています。（見本の文章です）</p></section>
-<section id="access"><h2>アクセス</h2><p>〇〇駅から歩いて5分（見本）<br>営業時間 7:00〜18:00／月曜定休</p></section>
-<footer>© こむぎ堂（見本）</footer>
+<section id="about"><h2>お店のこと</h2><p>朝7時から、国産小麦のパンを焼いています。いちばん人気は、もっちりしたこむぎ食パンです。</p></section>
+<section id="access"><h2>アクセス</h2><p>〇〇駅から歩いて5分<br>営業時間 7:00〜18:00／月曜定休</p></section>
+<footer>© こむぎ堂</footer>
 <script>
 function showOpen(){var h=new Date().getHours();document.getElementById('open').textContent=(h>=7&&h<18)?'ただいま営業中です':'本日の営業は終了しました';}
 ${call}
