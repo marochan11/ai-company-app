@@ -1,5 +1,7 @@
 import { FakeAI } from '../../../core/src/fake-ai';
 import { TAG } from '../../../core/src/prompts';
+import type { OrderKind } from '../../../core/src/types';
+import { PRACTICE_FLOWS, type PracticeFlow } from './practice-flows';
 
 /**
  * 練習モードのAI。本物のClaudeを使わず、決まった返事を少し待ってから返す。
@@ -71,14 +73,18 @@ ${timerCall}
 const HTML_V1 = game('updateTimr();');
 const HTML_V2 = game('updateTimer();');
 
-export function createPracticeAI(speed = 1): FakeAI {
+const GAME: PracticeFlow = { plan: PLAN, planning: PLANNING, design: DESIGN, v1: HTML_V1, v2: HTML_V2 };
+
+/** 練習モードのAI。作るものの種類ごとに、決まった流れで答える。 */
+export function createPracticeAI(kind: OrderKind = 'game', speed = 1): FakeAI {
+  const f = kind === 'game' ? GAME : PRACTICE_FLOWS[kind];
   const ms = (n: number) => Math.round(n / speed);
   return new FakeAI([
-    { match: TAG.pm, reply: PLAN, delayMs: ms(1800) },
-    { match: TAG.planning, reply: PLANNING, delayMs: ms(2600) },
-    { match: TAG.design, reply: DESIGN, delayMs: ms(3400) },
-    { match: TAG.build, reply: HTML_V1, delayMs: ms(4000) },
-    { match: TAG.fix, reply: HTML_V2, delayMs: ms(3000) },
+    { match: TAG.pm, reply: f.plan, delayMs: ms(1800) },
+    { match: TAG.planning, reply: f.planning, delayMs: ms(2600) },
+    { match: TAG.design, reply: f.design, delayMs: ms(3400) },
+    { match: TAG.build, reply: f.v1, delayMs: ms(4000) },
+    { match: TAG.fix, reply: f.v2, delayMs: ms(3000) },
     { match: TAG.qa, reply: '{"pass":true,"bugs":[]}', delayMs: ms(2200) },
   ]);
 }

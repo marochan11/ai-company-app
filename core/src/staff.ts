@@ -1,4 +1,4 @@
-import type { DepartmentId, Order } from './types';
+import type { DepartmentId, Order, OrderKind } from './types';
 import type { PromptContext } from './prompts';
 
 /** 社員がいる部署。PMと人事は案件の作業はしないが、社員としてオフィスにいる。 */
@@ -35,6 +35,8 @@ export interface CompanyBook {
   companyName: string;
   rules: string;
   guides: Partial<Record<DepartmentId | 'pm', string>>;
+  /** 作るものごとの決まり（kinds/*.md） */
+  kinds: Partial<Record<OrderKind, string>>;
   employees: Employee[];
   skills: Skill[];
 }
@@ -103,13 +105,17 @@ export function parseSkill(text: string): Skill {
  * rules.md / departments/*.md / employees/*.md / skills/*.md を見分ける。
  */
 export function buildCompanyBook(files: Record<string, string>): CompanyBook {
-  const book: CompanyBook = { companyName: 'AIカンパニー', rules: '', guides: {}, employees: [], skills: [] };
+  const book: CompanyBook = { companyName: 'AIカンパニー', rules: '', guides: {}, kinds: {}, employees: [], skills: [] };
   for (const [path, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
     const p = path.replace(/\\/g, '/');
     if (p.endsWith('/rules.md') || p === 'rules.md') {
       const { data, body } = parseFrontmatter(text);
       book.companyName = str(data.name) || book.companyName;
       book.rules = body.replace(/^#\s.*\n+/, '').trim();
+    } else if (p.includes('kinds/')) {
+      const { data, body } = parseFrontmatter(text);
+      const id = str(data.id) as OrderKind;
+      if (id) book.kinds[id] = body;
     } else if (p.includes('departments/')) {
       const { data, body } = parseFrontmatter(text);
       const id = str(data.id) as DepartmentId | 'pm';
@@ -146,11 +152,12 @@ export function matchSkills(book: CompanyBook, employee: Employee, text: string)
 }
 
 /** 依頼文に入れる、その社員の仕事の設定。性格やプロフィールは入れない。 */
-export function staffContext(book: CompanyBook, employee: Employee | undefined, department: DepartmentId | 'pm'): PromptContext {
+export function staffContext(book: CompanyBook, employee: Employee | undefined, department: DepartmentId | 'pm', kind?: OrderKind): PromptContext {
   return {
     companyName: book.companyName,
     rules: book.rules,
     guide: book.guides[department],
+    kindGuide: kind ? book.kinds[kind] : undefined,
     name: employee?.name,
     skills: employee ? skillsOf(book, employee).map(s => `${s.name}：${s.instruction}`) : [],
   };

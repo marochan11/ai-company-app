@@ -1,8 +1,9 @@
 import type { AIClient } from './ai';
 import { asStringArray, extractHtml, extractJson } from './parse';
 import { buildPrompt, deptPrompt, fixPrompt, pmPlanPrompt, qaPrompt, type PromptContext } from './prompts';
+import { kindName, kindOf } from './hearing';
 import { pickEmployee, staffContext, type CompanyBook } from './staff';
-import type { Bug, CompanyEvent, DepartmentId, Desk, Handoff, Order, ProjectResult, Spec, Task } from './types';
+import type { Bug, CompanyEvent, DepartmentId, Desk, Handoff, Order, OrderKind, ProjectResult, Spec, Task } from './types';
 
 export interface CompanyDeps {
   ai: AIClient;
@@ -66,18 +67,19 @@ export interface ProjectPlan {
 }
 
 /** 担当の社員の設定から、依頼文に入れる内容を作る */
-function contextFor(book: CompanyBook | undefined, department: DepartmentId | 'pm', assignee?: string): PromptContext | undefined {
+function contextFor(book: CompanyBook | undefined, department: DepartmentId | 'pm', kind: OrderKind, assignee?: string): PromptContext | undefined {
   if (!book) return undefined;
   const employee = book.employees.find(e => e.id === assignee)
     ?? (department === 'pm' ? book.employees.find(e => e.department === 'pm') : undefined);
-  return staffContext(book, employee, department);
+  return staffContext(book, employee, department, kind);
 }
 
 /** 1. PMが案件を読み、要件書と仕事を作る。社長はこの結果を確認してから発注する。 */
 export async function planProject(order: Order, deps: Pick<CompanyDeps, 'ai' | 'onEvent' | 'book'>): Promise<ProjectPlan> {
   const emit = deps.onEvent ?? (() => {});
   emit({ type: 'planning-started' });
-  const plan = parsePlan(await deps.ai.ask(pmPlanPrompt(order, contextFor(deps.book, 'pm')), { tier: 'default' }));
+  const parsed = parsePlan(await deps.ai.ask(pmPlanPrompt(order, contextFor(deps.book, 'pm', kindOf(order))), { tier: 'default' }));
+  const plan = { ...parsed, spec: { kind: kindOf(order), ...parsed.spec } };
 
   let count = 0;
   const makeTask = (department: DepartmentId, title: string, instructions: string): Task => {
@@ -93,7 +95,7 @@ export async function planProject(order: Order, deps: Pick<CompanyDeps, 'ai' | '
   const tasks: Task[] = plan.tasks.map(t => makeTask(t.department, t.title, t.instructions));
   // 開発部とQA部は、PMの判断に関係なく必ず入れる
   tasks.push(
-    makeTask('dev', 'アプリを作る', '要件書と各部署のメモをもとに、1つのHTMLファイルで作る'),
+    makeTask('dev', `${kindName(kindOf(order))}を作る`, '要件書と各部署のメモをもとに、1つのHTMLファイルで作る'),
     makeTask('qa', '動作を確かめる', '実際に動かしたときのエラーと、要件を満たしているかを確かめる'),
   );
   emit({ type: 'spec-ready', spec: plan.spec, tasks: tasks.map(copy) });
@@ -117,7 +119,8 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
   const updated = (task: Task) => emit({ type: 'task-updated', task: copy(task) });
   const hand = (from: Desk, to: Desk, item: string, kind: Handoff['kind'] = 'doc') =>
     emit({ type: 'handoff', from, to, item, kind });
-  const ctx = (task: Task) => contextFor(book, task.department, task.assignee);
+  const kind = spec.kind ?? 'game';
+  const ctx = (task: Task) => contextFor(book, task.department, kind, task.assignee);
 
   // 2. 企画部とデザイン部は同時に作業する
   const prepTasks = tasks.filter(t => PREP_DEPARTMENTS.includes(t.department));
@@ -188,7 +191,7 @@ export async function executeProject(plan: ProjectPlan, deps: CompanyDeps): Prom
   hand('qa', 'pm', '検査結果');
   hand('pm', 'boss', '納品物');
 
-  const result: ProjectResult = { spec, tasks: tasks.map(copy), html, qaRounds: round, bugsFound, passed };
+  const result: ProjectResult = { kind, spec, tasks: tasks.map(copy), html, qaRounds: round, bugsFound, passed };
   emit({ type: 'project-done', result });
   return result;
 }

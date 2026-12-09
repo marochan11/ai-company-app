@@ -7,14 +7,21 @@ export const DEPARTMENT_NAMES: Record<DepartmentId, string> = {
   qa: 'QA部',
 };
 
+/** 作れるもの（どれも1つのHTML） */
+export type OrderKind = 'game' | 'web' | 'slides' | 'tool';
+
 /** 社長（使う人）が出す案件。ヒアリングの答えも含む。 */
 export interface Order {
+  /** 作るもの。なければゲーム */
+  kind?: OrderKind;
   request: string;
   answers: Record<string, string>;
 }
 
 /** PMがまとめる要件書。 */
 export interface Spec {
+  /** 作るもの（案件から引き継ぐ） */
+  kind?: OrderKind;
   summary: string;
   requirements: string[];
 }
@@ -52,6 +59,7 @@ export interface Bug {
 }
 
 export interface ProjectResult {
+  kind: OrderKind;
   spec: Spec;
   tasks: Task[];
   html: string;

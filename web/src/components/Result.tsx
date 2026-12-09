@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProjectResult } from '../../../core/src/types';
 import { blobUrl, listenFrame } from '../sandbox';
 import { bugLine } from '../state';
+import type { OrderKind } from '../../../core/src/types';
+
+const HINT: Record<OrderKind, string> = {
+  game: '下の画面でそのまま遊べます。',
+  web: '下の画面でスクロールして見られます。',
+  slides: '下の画面をクリックしてから、矢印キーかボタンでめくれます。',
+  tool: '下の画面でそのまま使えます。',
+};
 
 /** 納品物。隔離した小窓でそのまま遊べる。 */
 export function Result({ result, onNew }: { result: ProjectResult; onNew: () => void }) {
@@ -36,15 +44,16 @@ export function Result({ result, onNew }: { result: ProjectResult; onNew: () => 
   };
 
   return (
-    <section className="animate-pop rounded-3xl border border-line bg-white p-5 shadow-sm">
+    <section className="@container animate-pop rounded-3xl border border-line bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-lg font-bold">{result.passed ? '🎉 納品されました' : '納品されました（直しきれていない所あり）'}</h2>
         <span className="text-sm text-stone-500">{result.spec.summary}</span>
+        <p className="w-full text-xs text-stone-500">{HINT[result.kind]}</p>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_16rem]">
+      <div className="mt-4 grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_15rem]">
         <div className="overflow-hidden rounded-2xl border border-line">
-          <iframe ref={frame} title="できたアプリ" sandbox="allow-scripts" className="h-[26rem] w-full bg-white" />
+          <iframe ref={frame} title="できたもの" sandbox="allow-scripts" className="h-[26rem] w-full bg-white" />
         </div>
         <div className="space-y-3 text-sm">
           <dl className="grid grid-cols-2 gap-2">

@@ -95,3 +95,34 @@ describe('社員の設定で会社を動かす', () => {
     expect(hands).toEqual(['pm>planning', 'planning>dev', 'dev>qa', 'qa>pm', 'pm>boss']);
   });
 });
+
+describe('作るものを選ぶ（ゲーム・Webページ・プレゼン・ツール）', () => {
+  it('4種類の決まりが読める', () => {
+    expect(Object.keys(book().kinds).sort()).toEqual(['game', 'slides', 'tool', 'web']);
+  });
+
+  it('Webページを頼むと、全員の依頼文にWebページの決まりが入り、結果にも残る', async () => {
+    const ai = new FakeAI([
+      { match: TAG.pm, reply: '{"summary":"パン屋のページ","requirements":["店名が出る"],"tasks":[]}' },
+      { match: TAG.build, reply: '```html\n<!DOCTYPE html><h1>パン</h1>\n```' },
+      { match: TAG.qa, reply: '{"pass":true,"bugs":[]}' },
+    ]);
+    const result = await runProject({ kind: 'web', request: 'パン屋さんのページ', answers: { purpose: 'お店' } }, { ai, book: book() });
+    expect(result.kind).toBe('web');
+    expect(ai.calls[0]!.prompt).toContain('作るもの：Webページ');
+    for (const c of ai.calls) expect(c.prompt).toContain('スマホの幅（375px）');
+    // PMが企画とデザインの仕事を入れなければ、開発とQAだけで作る
+    expect(result.tasks.map(t => t.department)).toEqual(['dev', 'qa']);
+  });
+
+  it('種類を指定しない案件はゲームとして扱う', async () => {
+    const ai = new FakeAI([
+      { match: TAG.pm, reply: '{"summary":"g","requirements":["r"],"tasks":[]}' },
+      { match: TAG.build, reply: '```html\n<!DOCTYPE html><p>g</p>\n```' },
+      { match: TAG.qa, reply: '{"pass":true,"bugs":[]}' },
+    ]);
+    const result = await runProject({ request: 'ゲーム', answers: {} }, { ai, book: book() });
+    expect(result.kind).toBe('game');
+    expect(ai.calls[1]!.prompt).toContain('今回作るもの：ゲーム');
+  });
+});

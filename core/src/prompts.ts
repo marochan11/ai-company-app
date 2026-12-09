@@ -1,4 +1,4 @@
-import { orderToText } from './hearing';
+import { kindName, orderToText } from './hearing';
 import type { Bug, Order, Spec, Task } from './types';
 
 /** プロンプトの先頭に付ける役割の印。テスト用の偽物のAIが、どの社員への依頼かを見分けるのに使う。 */
@@ -21,6 +21,8 @@ export interface PromptContext {
   /** 部署の仕事のしかた（読む物・書く物・大事なこと・やってはいけないこと） */
   guide?: string;
   name?: string;
+  /** 作るものごとの決まり（ゲーム・Webページ・プレゼン・ツール） */
+  kindGuide?: string;
   /** 身につけたスキル（こだわり） */
   skills?: string[];
 }
@@ -36,6 +38,7 @@ function contextBlock(ctx?: PromptContext): string {
   const parts: string[] = [];
   if (ctx.rules) parts.push(`# 会社のルール\n${ctx.rules}`);
   if (ctx.guide) parts.push(`# 仕事のしかた\n${ctx.guide}`);
+  if (ctx.kindGuide) parts.push(`# 作るものの決まり\n${ctx.kindGuide}`);
   if (ctx.skills?.length) {
     parts.push(`# こだわり（社長の指示で身につけたもの。会社のルールと仕事のしかたを守った上で取り入れる）\n${ctx.skills.map(s => `- ${s}`).join('\n')}`);
   }
@@ -43,7 +46,8 @@ function contextBlock(ctx?: PromptContext): string {
 }
 
 function specText(spec: Spec): string {
-  return [`概要：${spec.summary}`, '要件：', ...spec.requirements.map(r => `- ${r}`)].join('\n');
+  const kind = spec.kind ? [`作るもの：${kindName(spec.kind)}`] : [];
+  return [...kind, `概要：${spec.summary}`, '要件：', ...spec.requirements.map(r => `- ${r}`)].join('\n');
 }
 
 export function pmPlanPrompt(order: Order, ctx?: PromptContext): string {
@@ -53,7 +57,7 @@ ${intro('PM', ctx)}社長からの案件を読み、要件書と部署への仕�
 ${contextBlock(ctx)}# 今回の案件
 ${orderToText(order)}
 
-作るものは、ブラウザで動く小さなアプリかゲームを1つのHTMLファイルにしたものです。
+作るものは、ブラウザで動く小さなもの（ゲーム・Webページ・プレゼン資料・便利ツールのどれか）を1つのHTMLファイルにしたものです。
 開発部とQA部の仕事はこちらで必ず追加するので、tasks には企画部（planning）とデザイン部（design）の仕事を、必要な場合だけ入れてください。
 
 次の形のJSONだけを返してください。

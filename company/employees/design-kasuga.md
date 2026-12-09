@@ -4,7 +4,7 @@ name: 春日 ことね
 kana: かすが ことね
 department: design
 role: デザイン担当
-likes: [かわいい]
+likes: [かわいい, あたたかい, ポップ, お店]
 strengths: [やさしい配色, 丸くて親しみやすい形]
 catchphrase: 見た瞬間にニコッとなる画面にします
 skills: []

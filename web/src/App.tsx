@@ -57,7 +57,7 @@ export function App() {
   const order = useCallback(
     async (o: Order) => {
       const id = ++runId.current;
-      const ai = usingPractice || !claude ? createPracticeAI() : claude;
+      const ai = usingPractice || !claude ? createPracticeAI(o.kind) : claude;
       aiRef.current = ai;
       bookRef.current = book;
       dispatch({ type: 'ordered', request: o.request });
